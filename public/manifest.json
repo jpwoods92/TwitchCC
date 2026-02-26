@@ -3,7 +3,7 @@
   "name": "TwitchCC",
   "version": "0.1.0",
   "description": "Captures Twitch audio and processes it with a local WebGPU AI model.",
-  "permissions": ["offscreen", "storage"],
+  "permissions": ["offscreen", "storage", "tabCapture"],
   "background": {
     "service_worker": "background.js"
   },
@@ -11,6 +11,12 @@
     {
       "matches": ["*://*.twitch.tv/*"],
       "js": ["content.js"]
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["processor.js"],
+      "matches": ["<all_urls>"]
     }
   ],
   "action": {

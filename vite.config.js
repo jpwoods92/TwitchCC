@@ -12,6 +12,7 @@ export default defineConfig({
         background: resolve(__dirname, "src/background.js"),
         content: resolve(__dirname, "src/content.js"),
         offscreen: resolve(__dirname, "src/offscreen.js"),
+        processor: resolve(__dirname, "src/processor.js"),
       },
       output: {
         // We need to disable the hash in the filenames for the extension
