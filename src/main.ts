@@ -46,7 +46,7 @@ async function initializeRecognizer() {
 
     const asrPipeline = await pipeline("automatic-speech-recognition", model, {
       device: device,
-      dtype: "auto", // Use f16 for faster inference
+      dtype: "auto",
       progress_callback: (progress: ProgressInfo) => {
         switch (progress.status) {
           case "progress": {
