@@ -5,7 +5,10 @@
   <title>Offscreen Document</title>
 </head>
 <body>
-  <!-- This script is the heart of the offscreen document. -->
-  <script src="offscreen.js"></script>
+  <!--
+    Load the offscreen script as a module to allow it to use top-level await
+    and import from the transformers library.
+  -->
+  <script type="module" src="offscreen.js"></script>
 </body>
 </html>

@@ -1,11 +1,15 @@
 {
   "manifest_version": 3,
   "name": "TwitchCC",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "description": "Captures Twitch audio and processes it with a local WebGPU AI model.",
-  "permissions": ["offscreen", "storage", "tabCapture"],
+  "permissions": ["offscreen", "storage", "activeTab", "webNavigation"],
+  "action": {
+    "default_title": "Start Captions"
+  },
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   },
   "content_scripts": [
     {
@@ -15,11 +19,15 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["processor.js"],
+      "resources": [
+        "processor.js",
+        "ort-wasm-simd-threaded.jsep.mjs",
+        "ort-wasm-simd-threaded.jsep.wasm"
+      ],
       "matches": ["<all_urls>"]
     }
   ],
-  "action": {
-    "default_title": "TwitchCC"
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
   }
 }

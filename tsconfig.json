@@ -18,7 +18,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "types": ["@webgpu/types"]
+    "types": ["@webgpu/types", "chrome"]
   },
   "include": ["src"]
 }
