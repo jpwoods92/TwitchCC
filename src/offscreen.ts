@@ -25,12 +25,18 @@ type ExtensionMessage =
     }
   | {
       type: "TRANSCRIPTION_READY";
+    }
+  | {
+      type: "OFFSCREEN_READY";
+    }
+  | {
+      type: "START_TRANSCRIPTION";
+      model: string;
     };
 
 // --- Constants ---
 // All of these are in true 16kHz sample counts, since the audio worklet
 // downsamples before sending it here.
-const TRANSCRIPTION_MODEL = "Xenova/whisper-small.en";
 const SAMPLE_RATE = 16000;
 const CHUNK_DURATION_SECONDS = 5; // accumulate 5s before transcribing
 const OVERLAP_SECONDS = 1; // keep 1s of context between chunks
@@ -38,22 +44,23 @@ const SAMPLES_PER_CHUNK = SAMPLE_RATE * CHUNK_DURATION_SECONDS; // 80,000
 const SAMPLES_PER_OVERLAP = SAMPLE_RATE * OVERLAP_SECONDS; // 16,000
 
 /**
- * Since the audio is now processed by an AudioWorklet, it should arrive
- * as a pristine Float32Array. This function just validates that.
+ * Ensures the incoming audio data is a Float32Array.
+ * The data may be serialized into a plain object when passed through
+ * chrome.runtime.sendMessage, so this function handles the conversion back.
  */
-
 function ensureFloat32Array(data: unknown): Float32Array {
   if (data instanceof Float32Array) {
     return data;
   }
 
-  console.warn("Offscreen: Received non-Float32Array audio data.", data);
-  // Attempt to recover if it was serialized, but this is not expected.
+  // Recover if the Float32Array was serialized into an object.
   if (typeof data === "object" && data !== null) {
     return Float32Array.from(Object.values(data));
   }
 
-  return new Float32Array(0); // Return empty if format is unexpected
+  // If data is not in a recognized format, return an empty array and log an error.
+  console.error("Offscreen: Received unexpected audio data format.", data);
+  return new Float32Array(0);
 }
 
 class TranscriptionService {
@@ -65,14 +72,14 @@ class TranscriptionService {
   // The last OVERLAP_SECONDS of the previous chunk, prepended for context
   private overlapBuffer: Float32Array = new Float32Array(0);
 
-  async init(): Promise<void> {
+  async init(model: string): Promise<void> {
     if (this.pipeline) return;
 
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       this.pipeline = (await (pipeline as any)(
         "automatic-speech-recognition",
-        TRANSCRIPTION_MODEL,
+        model,
         { device: "webgpu", dtype: "auto" },
       )) as AutomaticSpeechRecognitionPipeline;
 
@@ -170,11 +177,14 @@ class TranscriptionService {
 // --- Initialise ---
 const transcriptionService = new TranscriptionService();
 
-transcriptionService.init();
-
 chrome.runtime.onMessage.addListener((message: ExtensionMessage) => {
-  if (message.type === "audio-chunk") {
+  if (message.type === "START_TRANSCRIPTION") {
+    transcriptionService.init(message.model);
+  } else if (message.type === "audio-chunk") {
     const audioData = ensureFloat32Array(message.payload);
     transcriptionService.handleAudioData(audioData);
   }
 });
+
+// Signal to the background script that we are ready to receive a model.
+chrome.runtime.sendMessage({ type: "OFFSCREEN_READY" });

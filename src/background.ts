@@ -9,6 +9,7 @@
 
 // --- Global State ---
 let captureTabId: number | null = null;
+const DEFAULT_MODEL = "Xenova/whisper-tiny";
 
 // --- Offscreen Document Management ---
 async function hasOffscreenDocument(): Promise<boolean> {
@@ -80,6 +81,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     case "STOP_CAPTURE":
       stopCapture().then(() => sendResponse(true));
       return true;
+
+    case "OFFSCREEN_READY":
+      chrome.storage.local.get("selectedModel", ({ selectedModel }) => {
+        console.log({ selectedModel });
+        chrome.runtime.sendMessage({
+          type: "START_TRANSCRIPTION",
+          model: selectedModel || DEFAULT_MODEL,
+        });
+      });
+      break;
 
     case "audio-chunk":
       // Forward audio data from content script to the offscreen document

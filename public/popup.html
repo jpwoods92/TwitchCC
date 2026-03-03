@@ -8,13 +8,19 @@
 </head>
 <body>
     <div class="container">
-        <h1>Twitch CC</h1>
-        <p>Control the WebGPU-powered closed captions.</p>
-        <div class="toggle-switch">
-            <input type="checkbox" id="caption-toggle" class="toggle-input">
-            <label for="caption-toggle" class="toggle-label"></label>
+        <h1>Twitch CC Controls</h1>
+        <p>Select the model for WebGPU-powered closed captions.</p>
+        <div class="model-selection">
+            <label for="model-select">Select Model:</label>
+            <select id="model-select">
+                <option value="Xenova/whisper-tiny">Tiny</option>
+                <option value="Xenova/whisper-tiny.en">Tiny (English)</option>
+                <option value="Xenova/whisper-small">Small</option>
+                <option value="Xenova/whisper-small.en">Small (English)</option>
+                <option value="Xen.enova/whisper-base">Base</option>
+                <option value="Xenova/whisper-base.en">Base (English)</option>
+            </select>
         </div>
-        <div id="status" class="status-stopped">Stopped</div>
     </div>
     <script src="popup.js"></script>
 </body>

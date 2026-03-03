@@ -7,6 +7,7 @@ let clearCaptionTimer: number | null = null;
 let observer: MutationObserver | null = null;
 let isCaptionsActive = false;
 let isCapturePending = false;
+let ccButton: HTMLButtonElement | null = null;
 
 // Audio processing globals
 let videoElement: HTMLVideoElement | null = null;
@@ -16,6 +17,30 @@ let source: MediaStreamAudioSourceNode | null = null;
 let workletNode: AudioWorkletNode | null = null;
 
 // --- Core Functions ---
+
+/**
+ * Injects the Font Awesome stylesheet into the document head.
+ */
+function injectFontAwesome() {
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href =
+    "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css";
+  document.head.appendChild(link);
+}
+
+/**
+ * Injects custom styles for the button into the document head.
+ */
+function injectCustomStyles() {
+  const style = document.createElement("style");
+  style.textContent = `
+    .player-button:hover {
+      background-color: rgba(255, 255, 255, 0.13) !important;
+    }
+  `;
+  document.head.appendChild(style);
+}
 
 /**
  * Creates and injects the caption overlay into the video player's container.
@@ -70,6 +95,62 @@ function updateCaptionText(text: string) {
     if (captionOverlay) captionOverlay.style.opacity = "0";
     clearCaptionTimer = null;
   }, 4000);
+}
+
+/**
+ * Creates the CC button and injects it into the Twitch player controls.
+ */
+function createCCButton() {
+  const controlsParent = document.querySelector(
+    ".player-controls__right-control-group",
+  );
+  if (!controlsParent) {
+    // If the controls are not found, retry after a short delay.
+    setTimeout(createCCButton, 500);
+    return;
+  }
+
+  ccButton = document.createElement("button");
+  ccButton.classList.add("player-button");
+
+  ccButton.innerHTML = `<i class="fa-regular fa-closed-captioning" style="color:white;"></i>`;
+  ccButton.style.fontSize = "24px";
+  ccButton.setAttribute("aria-label", "Toggle Closed Captions");
+  ccButton.title = "Closed Captions";
+
+  ccButton.style.height = "3rem";
+  ccButton.style.borderRadius = "0.4rem";
+  ccButton.style.display = "flex";
+  ccButton.style.padding = "0.5rem";
+
+  ccButton.addEventListener("click", async () => {
+    const { isCapturing: currentStatus } =
+      await chrome.storage.local.get("isCapturing");
+    const newStatus = !currentStatus;
+    chrome.storage.local.set({ isCapturing: newStatus });
+  });
+
+  controlsParent.prepend(ccButton);
+  updateButtonState(isCaptionsActive);
+}
+
+function updateButtonState(isCapturing: boolean) {
+  if (ccButton) {
+    const icon = ccButton.querySelector("i");
+    if (isCapturing) {
+      ccButton.classList.add("player-button--active");
+      if (icon) {
+        icon.classList.remove("fa-regular");
+        icon.classList.add("fa-solid");
+      }
+    } else {
+      ccButton.classList.remove("player-button--active");
+      if (icon) {
+        icon.classList.remove("fa-solid");
+        icon.classList.add("fa-regular");
+      }
+    }
+  }
 }
 
 /**
@@ -211,19 +292,26 @@ function initialize() {
   observeForVideoPlayer();
 }
 
+injectFontAwesome();
+injectCustomStyles();
+createCCButton();
+
 chrome.storage.local.get("isCapturing", ({ isCapturing }) => {
   if (isCapturing) {
     initialize();
   }
+  updateButtonState(isCapturing as boolean);
 });
 
 chrome.storage.onChanged.addListener((changes, namespace) => {
   if (namespace === "local" && changes.isCapturing) {
     const { newValue } = changes.isCapturing;
     if (newValue) {
+      chrome.runtime.sendMessage({ type: "START_CAPTURE" });
       initialize();
     } else {
-      cleanup();
+      chrome.runtime.sendMessage({ type: "STOP_CAPTURE" });
     }
+    updateButtonState(newValue as boolean);
   }
 });
