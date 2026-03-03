@@ -30,7 +30,7 @@ type ExtensionMessage =
 // --- Constants ---
 // All of these are in true 16kHz sample counts, since the audio worklet
 // downsamples before sending it here.
-const TRANSCRIPTION_MODEL = "Xenova/whisper-tiny.en";
+const TRANSCRIPTION_MODEL = "Xenova/whisper-small.en";
 const SAMPLE_RATE = 16000;
 const CHUNK_DURATION_SECONDS = 5; // accumulate 5s before transcribing
 const OVERLAP_SECONDS = 1; // keep 1s of context between chunks
