@@ -3,9 +3,16 @@
   "name": "TwitchCC",
   "version": "0.0.1",
   "description": "Captures Twitch audio and processes it with a local WebGPU AI model.",
-  "permissions": ["offscreen", "storage", "activeTab", "webNavigation"],
+  "permissions": [
+    "offscreen",
+    "storage",
+    "activeTab",
+    "webNavigation",
+    "tabCapture"
+  ],
   "action": {
-    "default_title": "Start Captions"
+    "default_title": "Twitch CC",
+    "default_popup": "popup.html"
   },
   "background": {
     "service_worker": "background.js",

@@ -2,127 +2,131 @@
 /**
  * Background script for the TwitchCC extension.
  *
- * This script now orchestrates the creation of the offscreen document
- * and relays audio data from the content script to the offscreen script.
+ * This script orchestrates the creation of the offscreen document and
+ * relays messages between the content script and the offscreen document
+ * for transcription.
  */
 
-// --- Types ---
-// A generic message type for all messages sent to the background script
-type BackgroundMessage = {
-  target: string;
-  source: string;
-  type: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  [key: string]: any;
-};
-
-// Messages that the background script can send to the offscreen script
-type OffscreenMessage = {
-  target: "offscreen";
-  source: "background-script";
-  type: "audio-chunk";
-  payload: Float32Array[];
-};
-
-console.log("Background service worker started.");
-
 // --- Global State ---
-let recordingTabId: number | null = null;
-let offscreenReady = false;
-let contentScriptReady = false;
+let captureTabId: number | null = null;
 
 // --- Offscreen Document Management ---
-async function setupOffscreenDocument(): Promise<void> {
+async function hasOffscreenDocument(): Promise<boolean> {
   const offscreenUrl = chrome.runtime.getURL("offscreen.html");
   const existingContexts = await chrome.runtime.getContexts({
     contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
     documentUrls: [offscreenUrl],
   });
+  return existingContexts.length > 0;
+}
 
-  if (existingContexts.length > 0) {
-    console.log("Background: Offscreen document already exists.");
-    offscreenReady = true;
-    maybeStartRecording();
+async function setupOffscreenDocument(): Promise<void> {
+  if (await hasOffscreenDocument()) {
+    // If it exists, we can assume it's ready or will be soon.
+    // The offscreen script will send TRANSCRIPTION_READY when it's initialized.
+  } else {
+    await chrome.offscreen.createDocument({
+      url: chrome.runtime.getURL("offscreen.html"),
+      reasons: [chrome.offscreen.Reason.USER_MEDIA],
+      justification: "To process tab audio for transcription.",
+    });
+  }
+}
+
+// --- Tab Audio Capture Logic ---
+async function startCapture() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+
+  if (!tab || !tab.id || !tab.url || !tab.url.includes("twitch.tv")) {
+    console.warn("Not a valid Twitch tab. Cannot start capture.");
+    await chrome.storage.local.set({ isCapturing: false });
     return;
   }
 
-  console.log("Background: Creating offscreen document...");
-  await chrome.offscreen.createDocument({
-    url: offscreenUrl,
-    reasons: [chrome.offscreen.Reason.USER_MEDIA],
-    justification: "To process tab audio for transcription.",
+  captureTabId = tab.id;
+
+  // The offscreen document needs to be running before we can process audio.
+  await setupOffscreenDocument();
+
+  // Now, tell the content script to start its capture process.
+  // The offscreen document will buffer any audio it receives before it's ready.
+  chrome.tabs.sendMessage(captureTabId, {
+    type: "START_CONTENT_CAPTURE",
   });
 }
 
-function maybeStartRecording() {
-  if (offscreenReady && contentScriptReady && recordingTabId) {
-    chrome.tabs.sendMessage(recordingTabId, { type: "start-recording" });
-    recordingTabId = null; // Reset the tab ID
+async function stopCapture() {
+  // 1. Close the offscreen document
+  if (await hasOffscreenDocument()) {
+    await chrome.offscreen.closeDocument();
+  }
+
+  // 2. Notify the content script to stop and remove the UI
+  if (captureTabId) {
+    chrome.tabs
+      .sendMessage(captureTabId, { type: "STOP_CAPTIONS" })
+      .catch((e) => console.error("Error sending STOP_CAPTIONS:", e));
+    captureTabId = null;
   }
 }
 
 // --- Message Handling ---
-chrome.runtime.onMessage.addListener(
-  (
-    message: BackgroundMessage,
-    _sender: chrome.runtime.MessageSender,
-  ): boolean => {
-    if (
-      message.target !== "background" ||
-      message.source === "background-script"
-    ) {
-      return false;
-    }
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  switch (message.type) {
+    case "START_CAPTURE":
+      startCapture().then(() => sendResponse(true));
+      return true; // Keep message channel open for async response
 
-    switch (message.type) {
-      case "audio-chunk":
-        if (message.source === "content-script") {
-          chrome.runtime.sendMessage({
-            target: "offscreen",
-            source: "background-script",
-            type: "audio-chunk",
-            payload: message.payload,
-          } as OffscreenMessage);
-        }
-        break;
+    case "STOP_CAPTURE":
+      stopCapture().then(() => sendResponse(true));
+      return true;
 
-      case "TRANSCRIPTION_RESULT":
-        if (message.source === "offscreen-script") {
-          console.log(
-            "%cTwitchCC Transcription:",
-            "color: #ff00ff; font-weight: bold;",
-            message.text,
+    case "audio-chunk":
+      // Forward audio data from content script to the offscreen document
+      chrome.runtime
+        .sendMessage({
+          type: "audio-chunk",
+          payload: message.payload,
+        })
+        .catch((e) => console.error("Error sending audio to offscreen:", e));
+      break;
+
+    case "TRANSCRIPTION_RESULT":
+      if (captureTabId && message.text) {
+        chrome.tabs
+          .sendMessage(captureTabId, {
+            type: "TRANSCRIPTION_RESULT",
+            text: message.text,
+          })
+          .catch((e) =>
+            console.error("Error sending transcription result:", e),
           );
-        }
-        break;
+      }
+      break;
+  }
+  return false;
+});
 
-      case "TRANSCRIPTION_READY":
-        if (message.source === "offscreen-script") {
-          console.log("Background: Offscreen document is ready.");
-          offscreenReady = true;
-          maybeStartRecording();
-        }
-        break;
+// --- Lifecycle Event Listeners ---
+chrome.runtime.onStartup.addListener(() => {
+  chrome.storage.local.set({ isCapturing: false });
+});
 
-      case "content-script-ready":
-        if (message.source === "content-script") {
-          console.log("Background: Content script is ready.");
-          contentScriptReady = true;
-          maybeStartRecording();
-        }
-        break;
-    }
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.storage.local.set({ isCapturing: false });
+});
 
-    return false; // No asynchronous response is sent.
-  },
-);
+// Clean up if the captured tab is closed or navigates away
+chrome.tabs.onRemoved.addListener((tabId) => {
+  if (tabId === captureTabId) {
+    chrome.storage.local.set({ isCapturing: false });
+    stopCapture();
+  }
+});
 
-// Listen for when the user clicks the extension icon
-chrome.action.onClicked.addListener(async (tab) => {
-  if (tab.id && tab.url && tab.url.includes("twitch.tv")) {
-    recordingTabId = tab.id;
-    await setupOffscreenDocument();
-    // The message to start recording will be sent when both the offscreen
-    // document and the content script are ready.
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (tabId === captureTabId && changeInfo.url) {
+    chrome.storage.local.set({ isCapturing: false });
+    stopCapture();
   }
 });
