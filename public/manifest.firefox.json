@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "TwitchCC",
+  "version": "0.0.1",
+  "description": "Captures Twitch audio and processes it with a local WebGPU AI model.",
+  "permissions": ["storage", "activeTab", "tabs"],
+  "host_permissions": [
+    "https://huggingface.co/*",
+    "https://cdn-lfs.huggingface.co/*",
+    "https://cdn-lfs-us-1.huggingface.co/*"
+  ],
+  "action": {
+    "default_title": "Twitch CC",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "scripts": ["src/background.ts"],
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://*.twitch.tv/*"],
+      "js": ["src/content.ts"]
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "processor.js",
+        "models/ort-wasm-simd-threaded.jsep.mjs",
+        "models/ort-wasm-simd-threaded.jsep.wasm"
+      ],
+      "matches": ["*://*.twitch.tv/*"]
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "twitchcc@jacksonw.dev"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; object-src 'self';"
+  }
+}

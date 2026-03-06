@@ -29,6 +29,47 @@ p {
   margin-bottom: 12px;
 }
 
+.info-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background-color: #26262c;
+  border-left: 3px solid #a970ff;
+  border-radius: 4px;
+  text-align: left;
+}
+
+.info-box.disclaimer {
+  border-left-color: #f0a500;
+}
+
+.info-box strong {
+  display: block;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #a970ff;
+  margin-bottom: 4px;
+}
+
+.info-box.disclaimer strong {
+  color: #f0a500;
+}
+
+.info-box p {
+  margin: 0;
+  font-size: 11px;
+  color: #adadb8;
+  line-height: 1.5;
+}
+
+.info-box code {
+  font-family: monospace;
+  background-color: #3a3a3d;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: 10px;
+}
+
 .model-selection label {
   display: block;
   font-size: 12px;

@@ -1,70 +1,131 @@
-// src/background.ts
+import browser from "webextension-polyfill";
+import { ExtensionMessage } from "./types";
+// @ts-expect-error ignore import error
+import TranscriptionWorker from "./transcription.worker.ts?worker";
+
 /**
  * Background script for the TwitchCC extension.
  *
- * This script orchestrates the creation of the offscreen document and
- * relays messages between the content script and the offscreen document
- * for transcription.
+ * This script orchestrates the creation of the transcription environment
+ * (a Web Worker, either directly or via an offscreen document) and relays
+ * messages between the content script and the transcription service.
  */
 
 // --- Global State ---
 let captureTabId: number | null = null;
-const DEFAULT_MODEL = "Xenova/whisper-tiny";
+let worker: Worker | null = null; // Hold a reference to the Firefox worker
+const DEFAULT_MODEL = "Xenova/whisper-tiny.en";
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const BUILD_TARGET = (import.meta as any).env?.VITE_BUILD_TARGET || "chrome";
 
-// --- Offscreen Document Management ---
-async function hasOffscreenDocument(): Promise<boolean> {
-  const offscreenUrl = chrome.runtime.getURL("offscreen.html");
-  const existingContexts = await chrome.runtime.getContexts({
-    contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
-    documentUrls: [offscreenUrl],
-  });
-  return existingContexts.length > 0;
+// --- Transcription Environment Management ---
+
+async function setupTranscriptionEnvironment() {
+  if (BUILD_TARGET === "chrome") {
+    await setupOffscreenDocument();
+  } else {
+    setupTranscriptionWorker();
+  }
 }
 
-async function setupOffscreenDocument(): Promise<void> {
-  if (await hasOffscreenDocument()) {
-    // If it exists, we can assume it's ready or will be soon.
-    // The offscreen script will send TRANSCRIPTION_READY when it's initialized.
+async function setupOffscreenDocument() {
+  if (await chrome.offscreen.hasDocument()) {
+    return;
+  }
+  await chrome.offscreen.createDocument({
+    url: browser.runtime.getURL("offscreen.html"),
+    reasons: [chrome.offscreen.Reason.WORKERS],
+    justification:
+      "The extension needs to run a Web Worker for audio transcription.",
+  });
+}
+
+function setupTranscriptionWorker() {
+  // This function is now only for Firefox
+  if (worker) {
+    return;
+  }
+
+  const w = new TranscriptionWorker() as Worker;
+  worker = w;
+
+  // Listen for messages from the worker.
+  w.onmessage = (event: MessageEvent<ExtensionMessage>) => {
+    handleWorkerMessage(event.data);
+  };
+}
+
+function handleWorkerMessage(message: ExtensionMessage) {
+  switch (message.type) {
+    case "TRANSCRIPTION_RESULT":
+      if (captureTabId && message.text) {
+        browser.tabs.sendMessage(captureTabId, {
+          type: "TRANSCRIPTION_RESULT",
+          text: message.text,
+        });
+      }
+      break;
+    case "WORKER_READY":
+    case "TRANSCRIPTION_READY":
+      browser.storage.local.get("selectedModel").then(({ selectedModel }) => {
+        const message: ExtensionMessage = {
+          type: "START_TRANSCRIPTION",
+          model: (selectedModel as string) || DEFAULT_MODEL,
+        };
+        sendMessageToWorker(message);
+      });
+      break;
+  }
+}
+
+function sendMessageToWorker(message: ExtensionMessage) {
+  if (BUILD_TARGET === "chrome") {
+    browser.runtime.sendMessage(message);
   } else {
-    await chrome.offscreen.createDocument({
-      url: chrome.runtime.getURL("offscreen.html"),
-      reasons: [chrome.offscreen.Reason.USER_MEDIA],
-      justification: "To process tab audio for transcription.",
-    });
+    // Firefox - direct message to worker
+    if (worker) {
+      worker.postMessage(message);
+    }
   }
 }
 
 // --- Tab Audio Capture Logic ---
 async function startCapture() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
 
   if (!tab || !tab.id || !tab.url || !tab.url.includes("twitch.tv")) {
     console.warn("Not a valid Twitch tab. Cannot start capture.");
-    await chrome.storage.local.set({ isCapturing: false });
+    await browser.storage.local.set({ isCapturing: false });
     return;
   }
 
   captureTabId = tab.id;
 
-  // The offscreen document needs to be running before we can process audio.
-  await setupOffscreenDocument();
+  await setupTranscriptionEnvironment();
 
-  // Now, tell the content script to start its capture process.
-  // The offscreen document will buffer any audio it receives before it's ready.
-  chrome.tabs.sendMessage(captureTabId, {
+  // Tell the content script to start its capture process.
+  browser.tabs.sendMessage(captureTabId, {
     type: "START_CONTENT_CAPTURE",
   });
 }
 
 async function stopCapture() {
-  // 1. Close the offscreen document
-  if (await hasOffscreenDocument()) {
-    await chrome.offscreen.closeDocument();
+  // 1. Terminate the transcription environment
+  if (BUILD_TARGET === "chrome") {
+    if (await chrome.offscreen.hasDocument()) {
+      await chrome.offscreen.closeDocument();
+    }
+  } else {
+    // Terminate the worker in Firefox
+    if (worker) {
+      worker.terminate();
+      worker = null;
+    }
   }
 
   // 2. Notify the content script to stop and remove the UI
   if (captureTabId) {
-    chrome.tabs
+    browser.tabs
       .sendMessage(captureTabId, { type: "STOP_CAPTIONS" })
       .catch((e) => console.error("Error sending STOP_CAPTIONS:", e));
     captureTabId = null;
@@ -72,72 +133,47 @@ async function stopCapture() {
 }
 
 // --- Message Handling ---
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  switch (message.type) {
-    case "START_CAPTURE":
-      startCapture().then(() => sendResponse(true));
-      return true; // Keep message channel open for async response
+browser.runtime.onMessage.addListener(async (message: unknown) => {
+  const BROWSER_MESSAGE = message as ExtensionMessage;
 
-    case "STOP_CAPTURE":
-      stopCapture().then(() => sendResponse(true));
-      return true;
-
-    case "OFFSCREEN_READY":
-      chrome.storage.local.get("selectedModel", ({ selectedModel }) => {
-        console.log({ selectedModel });
-        chrome.runtime.sendMessage({
-          type: "START_TRANSCRIPTION",
-          model: selectedModel || DEFAULT_MODEL,
-        });
-      });
-      break;
-
-    case "audio-chunk":
-      // Forward audio data from content script to the offscreen document
-      chrome.runtime
-        .sendMessage({
-          type: "audio-chunk",
-          payload: message.payload,
-        })
-        .catch((e) => console.error("Error sending audio to offscreen:", e));
-      break;
-
-    case "TRANSCRIPTION_RESULT":
-      if (captureTabId && message.text) {
-        chrome.tabs
-          .sendMessage(captureTabId, {
-            type: "TRANSCRIPTION_RESULT",
-            text: message.text,
-          })
-          .catch((e) =>
-            console.error("Error sending transcription result:", e),
-          );
-      }
-      break;
+  // Messages from the content script
+  if (BROWSER_MESSAGE.type === "START_CAPTURE") {
+    await startCapture();
+    return;
   }
-  return false;
+  if (BROWSER_MESSAGE.type === "STOP_CAPTURE") {
+    await stopCapture();
+    return;
+  }
+  if (BROWSER_MESSAGE.type === "audio-chunk") {
+    sendMessageToWorker(BROWSER_MESSAGE);
+    return;
+  }
+
+  // Messages from the offscreen document/worker
+  handleWorkerMessage(BROWSER_MESSAGE);
 });
 
 // --- Lifecycle Event Listeners ---
-chrome.runtime.onStartup.addListener(() => {
-  chrome.storage.local.set({ isCapturing: false });
+browser.runtime.onStartup.addListener(() => {
+  browser.storage.local.set({ isCapturing: false });
 });
 
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.storage.local.set({ isCapturing: false });
+browser.runtime.onInstalled.addListener(() => {
+  browser.storage.local.set({ isCapturing: false });
 });
 
 // Clean up if the captured tab is closed or navigates away
-chrome.tabs.onRemoved.addListener((tabId) => {
+browser.tabs.onRemoved.addListener((tabId) => {
   if (tabId === captureTabId) {
-    chrome.storage.local.set({ isCapturing: false });
     stopCapture();
+    browser.storage.local.set({ isCapturing: false });
   }
 });
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (tabId === captureTabId && changeInfo.url) {
-    chrome.storage.local.set({ isCapturing: false });
     stopCapture();
+    browser.storage.local.set({ isCapturing: false });
   }
 });

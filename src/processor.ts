@@ -54,10 +54,11 @@ function downsample(
  * result to the main thread.
  */
 class AudioChunkProcessor extends AudioWorkletProcessor {
-  private hasProcessed = false;
+  private hasProcessed: boolean;
 
   constructor() {
     super();
+    this.hasProcessed = false;
   }
 
   process(
