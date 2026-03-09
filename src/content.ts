@@ -22,6 +22,7 @@ let source: MediaStreamAudioSourceNode | null = null;
 let highPassFilter: BiquadFilterNode | null = null;
 let lowPassFilter: BiquadFilterNode | null = null;
 let workletNode: AudioWorkletNode | null = null;
+let workletModuleLoaded = false;
 
 // --- Core Functions ---
 
@@ -198,36 +199,62 @@ function updateButtonState(isCapturing: boolean) {
  * Starts capturing audio from the video element and processing it.
  */
 async function startContentCapture() {
-  if (!videoElement) {
-    console.error("TwitchCC: Video element not found. Cannot start capture.");
-    return;
-  }
-  if (audioContext) {
+  if (workletNode) {
     console.warn("TwitchCC: Audio capture already in progress.");
     return;
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const video = (videoElement as any).wrappedJSObject ?? (videoElement as any);
-  const capturedStream: MediaStream | undefined =
-    video.captureStream?.() ?? video.mozCaptureStream?.();
-  if (!capturedStream) {
-    console.error("TwitchCC: captureStream is not supported in this browser.");
-    return;
-  }
-  stream = capturedStream;
-  audioContext = new AudioContext({ sampleRate: 48000 });
-  source = audioContext.createMediaStreamSource(stream as MediaStream);
+  // On Firefox, audioContext and source may be kept alive across toggle cycles
+  // to preserve the mozCaptureStream playback path. Reuse them if present.
+  if (!audioContext) {
+    if (!videoElement) {
+      console.error("TwitchCC: Video element not found. Cannot start capture.");
+      return;
+    }
 
-  try {
-    await audioContext.audioWorklet.addModule(
-      browser.runtime.getURL("processor.js"),
-    );
-    workletNode = new AudioWorkletNode(audioContext, "audio-chunk-processor");
-  } catch (e) {
-    console.error("TwitchCC: Failed to load audio worklet:", e);
-    return;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const video =
+      (videoElement as any).wrappedJSObject ?? (videoElement as any);
+    const capturedStream: MediaStream | undefined =
+      video.captureStream?.() ?? video.mozCaptureStream?.();
+    if (!capturedStream) {
+      console.error(
+        "TwitchCC: captureStream is not supported in this browser.",
+      );
+      return;
+    }
+    stream = capturedStream;
+    audioContext = new AudioContext({ sampleRate: 48000 });
+    source = audioContext.createMediaStreamSource(stream as MediaStream);
+
+    // Resume automatically if the browser suspends the context (e.g. tab focus change).
+    audioContext.addEventListener("statechange", () => {
+      if (audioContext?.state === "suspended") {
+        audioContext.resume().catch(() => {});
+      }
+    });
+
+    // Firefox's captureStream/mozCaptureStream routes audio away from the
+    // speakers into the MediaStream. Reconnect source (unfiltered) to
+    // destination to restore playback without affecting the transcription chain.
+    if (BUILD_TARGET === "firefox") {
+      source.connect(audioContext.destination);
+    }
   }
+
+  if (!workletModuleLoaded) {
+    try {
+      await audioContext.audioWorklet.addModule(
+        browser.runtime.getURL("processor.js"),
+      );
+      workletModuleLoaded = true;
+    } catch (e) {
+      console.error("TwitchCC: Failed to load audio worklet:", e);
+      return;
+    }
+  }
+
+  workletNode = new AudioWorkletNode(audioContext, "audio-chunk-processor");
 
   workletNode.port.onmessage = (event) => {
     if (event.data.type === "audio-data") {
@@ -248,16 +275,9 @@ async function startContentCapture() {
   lowPassFilter.type = "lowpass";
   lowPassFilter.frequency.value = 8000;
 
-  source.connect(highPassFilter);
+  source!.connect(highPassFilter);
   highPassFilter.connect(lowPassFilter);
   lowPassFilter.connect(workletNode);
-
-  // Firefox's captureStream/mozCaptureStream routes audio away from the
-  // speakers into the MediaStream. Reconnect source (unfiltered) to
-  // destination to restore playback without affecting the transcription chain.
-  if (BUILD_TARGET === "firefox") {
-    source.connect(audioContext.destination);
-  }
 }
 
 /**
@@ -288,27 +308,37 @@ function cleanup() {
     lowPassFilter = null;
   }
   if (highPassFilter) {
+    // On Firefox, source has two connections: highPassFilter (transcription) and
+    // destination (playback). Disconnect only the highPassFilter connection so
+    // the source → destination playback path stays intact.
+    if (BUILD_TARGET === "firefox" && source) {
+      source.disconnect(highPassFilter);
+    }
     highPassFilter.disconnect();
     highPassFilter = null;
   }
-  if (source) {
-    source.disconnect();
-    source = null;
-  }
-  if (audioContext && audioContext.state !== "closed") {
-    audioContext.close();
-    audioContext = null;
-  }
-  if (stream) {
-    // In Firefox, stopping captured tracks permanently kills the video element's
-    // audio. Closing the AudioContext alone releases the capture, so skip
-    // track.stop() on Firefox.
-    if (BUILD_TARGET !== "firefox") {
+
+  if (BUILD_TARGET === "firefox") {
+    // Keep audioContext, source, and stream alive. mozCaptureStream diverts
+    // audio away from the video element's native output; our AudioContext's
+    // source → destination connection is the only playback path, so closing
+    // it would permanently silence the video.
+  } else {
+    if (source) {
+      source.disconnect();
+      source = null;
+    }
+    if (audioContext && audioContext.state !== "closed") {
+      audioContext.close();
+      audioContext = null;
+    }
+    if (stream) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const pageStream = (stream as any).wrappedJSObject ?? (stream as any);
       pageStream.getTracks().forEach((track: MediaStreamTrack) => track.stop());
+      stream = null;
     }
-    stream = null;
+    workletModuleLoaded = false;
   }
   videoElement = null;
   isCaptionsActive = false;
