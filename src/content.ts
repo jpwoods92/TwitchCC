@@ -65,7 +65,7 @@ function createCaptionOverlay(playerContainer: HTMLElement) {
 
   Object.assign(captionOverlay.style, {
     position: "absolute",
-    bottom: "2%",
+    bottom: "4%",
     left: "50%",
     transform: "translateX(-50%)",
     width: "80%",
@@ -212,8 +212,8 @@ async function startContentCapture() {
       return;
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const video =
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (videoElement as any).wrappedJSObject ?? (videoElement as any);
     const capturedStream: MediaStream | undefined =
       video.captureStream?.() ?? video.mozCaptureStream?.();
