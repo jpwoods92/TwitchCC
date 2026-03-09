@@ -107,6 +107,17 @@ function updateCaptionText(text: string) {
     return;
   }
 
+  // Twitch's React renderer can replace the player container, orphaning the
+  // overlay. Re-attach it to the current video parent if it got detached.
+  if (!captionOverlay.isConnected) {
+    const video = document.querySelector("video");
+    if (video?.parentElement) {
+      video.parentElement.appendChild(captionOverlay);
+    } else {
+      return;
+    }
+  }
+
   if (clearCaptionTimer) clearTimeout(clearCaptionTimer);
 
   // Append new text with a space separator
